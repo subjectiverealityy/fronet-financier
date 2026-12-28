@@ -42,7 +42,7 @@ export default function ForgotPasswordScreen() {
           </h1>
 
           <p className="text-text-tertiary text-sm mt-1">
-            Enter your email and we'll send you a reset link
+            Enter your email and we will send you a reset link
           </p>
         </div>
 
@@ -51,7 +51,7 @@ export default function ForgotPasswordScreen() {
           // don't reveal which emails are registered.
           <p className="text-sm text-text-secondary">
             If an account exists for <span className="text-text-primary">{email.trim()}</span>,
-            you'll receive an email with a link to reset your password. Check your inbox
+            you will receive an email with a link to reset your password. Check your inbox
             (and your spam folder).
           </p>
         ) : (
@@ -62,8 +62,9 @@ export default function ForgotPasswordScreen() {
               </label>
 
               <input
-                type="email"
-                required
+                // BACKEND DOWN: email format and required checks off; restore both.
+                // type="email"
+                // required
                 autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}

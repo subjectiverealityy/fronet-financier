@@ -27,15 +27,16 @@ export default function ChangePasswordModal({ open, onClose }: Props) {
 
     setError('')
 
-    if (newPassword !== confirmPassword) {
-      setError('Your new passwords do not match.')
-      return
-    }
-
-    if (newPassword.length < 8) {
-      setError('Your new password must be at least 8 characters long.')
-      return
-    }
+    // BACKEND DOWN: password checks off so any value works; restore both.
+    // if (newPassword !== confirmPassword) {
+    //   setError('Your new passwords do not match.')
+    //   return
+    // }
+    //
+    // if (newPassword.length < 8) {
+    //   setError('Your new password must be at least 8 characters long.')
+    //   return
+    // }
 
     setLoading(true)
 
@@ -108,7 +109,8 @@ export default function ChangePasswordModal({ open, onClose }: Props) {
                 <label className="text-xs text-text-tertiary mb-1.5 block">Current password</label>
                 <input
                   type="password"
-                  required
+                  // BACKEND DOWN: required check off; restore it.
+                  // required
                   autoFocus
                   autoComplete="current-password"
                   value={currentPassword}
@@ -120,8 +122,9 @@ export default function ChangePasswordModal({ open, onClose }: Props) {
                 <label className="text-xs text-text-tertiary mb-1.5 block">New password</label>
                 <input
                   type="password"
-                  required
-                  minLength={8}
+                  // BACKEND DOWN: required and length checks off; restore both.
+                  // required
+                  // minLength={8}
                   autoComplete="new-password"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
@@ -132,8 +135,9 @@ export default function ChangePasswordModal({ open, onClose }: Props) {
                 <label className="text-xs text-text-tertiary mb-1.5 block">Confirm new password</label>
                 <input
                   type="password"
-                  required
-                  minLength={8}
+                  // BACKEND DOWN: required and length checks off; restore both.
+                  // required
+                  // minLength={8}
                   autoComplete="new-password"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}

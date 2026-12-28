@@ -1,17 +1,15 @@
+import { useState, type ReactNode } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useDashboardStore } from '@/store/dashboardStore'
-import { KpiCard } from '@/components/ui'
+import { useAuthStore } from '@/store/authStore'
 import { useNavigate } from 'react-router-dom'
-import {
-  trackDashboardCustomRangeEnd,
-  trackDashboardCustomRangeStart,
-  trackDashboardPeriodChanged,
-  trackMarketplaceBannerClicked,
-} from '@/lib/ga'
-import { getMonthName, formatNaira, formatMoney, cn } from '@/lib/utils'
+import { cn, formatKobo, formatNaira, formatMoney, koboToNaira, nairaToKobo } from '@/lib/utils'
+import { cancelPayout, getMyPayouts, requestPayout } from '@/lib/api'
 import { useInvestorDashboard } from '@/hooks/useInvestorDashboard'
-import { useQuery } from '@tanstack/react-query'
-import { getOffers } from '@/lib/api'
-import { MOCK_KPIS, MOCK_LOCATION_EARNINGS, shareOfGrossPct } from './mockKpis'
+import { usePositions } from '@/hooks/usePositions'
+import type { Kobo } from '@/types'
+import PayoutModal, { PendingPayoutModal } from './PayoutModal'
+import { fixedReturnEarned, payoutSummary } from './positions'
 
 const RANGE_OPTIONS = [
   { id: '7d', label: 'Last 7 days' },
@@ -41,11 +39,8 @@ export function PeriodSelector() {
           <button
             key={range.id}
             type="button"
-            onClick={() => {
-              setSelectedRange(range.id)
-              trackDashboardPeriodChanged(range.id)
-            }}
-            className={`rounded-pill border px-2.5 py-1 text-[11px] transition-colors ${
+            onClick={() => setSelectedRange(range.id)}
+            className={`rounded-pill border px-2.5 py-1 text-xs transition-colors ${
               selectedRange === range.id
                 ? 'border-brand/40 bg-brand/10 text-brand'
                 : 'border-border bg-surface-2 text-text-secondary'
@@ -58,27 +53,21 @@ export function PeriodSelector() {
 
       {selectedRange === 'custom' && (
         <div className="flex flex-wrap gap-2">
-          <label className="flex items-center gap-2 rounded-pill border border-border bg-surface-2 px-2.5 py-1 text-[11px] text-text-secondary">
+          <label className="flex items-center gap-2 rounded-pill border border-border bg-surface-2 px-2.5 py-1 text-xs text-text-secondary">
             <span>From</span>
             <input
               type="date"
               value={customStartDate}
-              onChange={(e) => {
-                setCustomStartDate(e.target.value)
-                trackDashboardCustomRangeStart(e.target.value)
-              }}
+              onChange={(e) => setCustomStartDate(e.target.value)}
               className="bg-transparent text-text-primary outline-none"
             />
           </label>
-          <label className="flex items-center gap-2 rounded-pill border border-border bg-surface-2 px-2.5 py-1 text-[11px] text-text-secondary">
+          <label className="flex items-center gap-2 rounded-pill border border-border bg-surface-2 px-2.5 py-1 text-xs text-text-secondary">
             <span>To</span>
             <input
               type="date"
               value={customEndDate}
-              onChange={(e) => {
-                setCustomEndDate(e.target.value)
-                trackDashboardCustomRangeEnd(e.target.value)
-              }}
+              onChange={(e) => setCustomEndDate(e.target.value)}
               className="bg-transparent text-text-primary outline-none"
             />
           </label>
@@ -93,149 +82,249 @@ export default PeriodSelector
 
 // ─── KPIStrip ────────────────────────────────────────────────────────────────
 
-// When restoring the payout card, add back its prop: { onRequestPayout }: { onRequestPayout: () => void }
+type EarningsPeriod = 'all-time' | 'month'
+
+const EARNINGS_PERIODS: { id: EarningsPeriod; label: string }[] = [
+  { id: 'all-time', label: 'All time' },
+  { id: 'month', label: 'This month' },
+]
+
 export function KPIStrip() {
   const navigate = useNavigate()
-  const { selectedView, selectedMonth, selectedYear } = useDashboardStore()
-  const kpis = MOCK_KPIS
+  const { selectedView, activeTab, setActiveTab } = useDashboardStore()
+  // The Deployments tab has no deployment picker, so there the card covers everything.
+  const view = activeTab === 'deployments' ? 'all' : selectedView
+  const [period, setPeriod] = useState<EarningsPeriod>('all-time')
   const portfolio = useInvestorDashboard().data?.portfolio
-  const selectedLocation = MOCK_LOCATION_EARNINGS.find((loc) => loc.id === selectedView)
-  // Earnings = distributions already paid + distributions available to pay out.
-  const totalEarnings = portfolio
-    ? formatMoney(Number(portfolio.distribution_paid) + Number(portfolio.distribution_available), portfolio.currency)
-    : '—'
-  // Used by the payout card, which is commented out below.
-  // const payoutBalance = portfolio ? formatMoney(portfolio.distribution_available, portfolio.currency) : '—'
+  const { positions, hasPositions, isSuccess } = usePositions()
+  // A new investor who has not funded anything yet.
+  const isNew = isSuccess && !hasPositions
+  // Earnings from the investor's positions (one deployment, or all): revenue share
+  // earned, plus fixed-return returns now due to them (not principal).
+  const inView = <T extends { deployment_id: string }>(list: T[]) =>
+    list.filter((p) => view === 'all' || p.deployment_id === view)
+  const viewPositions = { revenue_share: inView(positions.revenue_share), fixed_return: inView(positions.fixed_return) }
+  const now = new Date()
+  const thisMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+  const positionEarnings =
+    viewPositions.revenue_share.reduce(
+      (sum, p) => sum + (period === 'month' ? p.earnings_this_month : p.earnings_to_date),
+      0,
+    ) +
+    viewPositions.fixed_return.reduce(
+      (sum, i) => sum + fixedReturnEarned(i, period === 'month' ? thisMonth : undefined),
+      0,
+    )
+  // The all-deployments figures come from the backend's portfolio when it loads.
+  const useBackend = view === 'all' && !!portfolio
+  const earnings =
+    useBackend && period === 'all-time'
+      ? formatMoney(Number(portfolio.distribution_paid) + Number(portfolio.distribution_available), portfolio.currency)
+      : formatNaira(koboToNaira(positionEarnings)) // positions hold kobo
+
+  // Total invested, paid out and next payout, for the same deployments as the earnings.
+  const summary = payoutSummary(viewPositions, now)
+  // Sample data is all NGN; totals across currencies would need splitting.
+  const currency = positions.revenue_share[0]?.currency ?? positions.fixed_return[0]?.currency ?? 'NGN'
+  const stats = [
+    {
+      label: 'Total invested',
+      value: useBackend
+        ? formatMoney(portfolio.confirmed_investment_amount, portfolio.currency)
+        : formatKobo(summary.invested, currency),
+    },
+    {
+      label: 'Paid out',
+      value: useBackend ? formatMoney(portfolio.distribution_paid, portfolio.currency) : formatKobo(summary.paidOut, currency),
+    },
+    {
+      label: 'Next payout',
+      value: summary.next ? formatDate(summary.next.date) : '—',
+      note: summary.next
+        ? `${formatKobo(summary.next.amount, currency)}${summary.next.estimate ? ' earned so far' : ''}`
+        : undefined,
+    },
+  ]
 
   return (
     <div className="flex flex-col gap-2">
-      {/* Links to the deployments and referrals pages */}
-      <div className="flex gap-2">
-        <PageLinkBanner title="Deployments" subtitle="Your funded sites" onClick={() => navigate('/deployments')} />
-        <PageLinkBanner title="Referrals" subtitle="Share your code" onClick={() => navigate('/referrals')} />
-      </div>
-
-      <div className="flex gap-2">
+      {/* Earnings card, with the payout card and referrals link below it (to its right on wider screens) */}
+      <div className="flex flex-col md:flex-row gap-2">
         {/* Earnings highlight */}
-        <div className="bg-brand/10 border border-brand/20 rounded-card p-4 flex-1 md:flex-[1.4] md:flex md:flex-col md:justify-center">
-          <p className="text-[10px] text-brand/60 uppercase tracking-wider mb-1">
-            {selectedView === 'all' ? 'Total earnings' : 'Your earnings'}
-          </p>
-          {/* The backend only has portfolio-wide totals, so single locations stay on placeholder figures. */}
-          <p className="text-2xl font-semibold text-brand">
-            {selectedView === 'all' ? totalEarnings : formatNaira(selectedLocation?.amt ?? 0)}
-          </p>
-          <p className="text-[11px] text-brand/50 mt-0.5">
-            {selectedView === 'all'
-              ? `Across all your deployments`
-              : selectedLocation
-                ? `${selectedLocation.stake}% stake · ${shareOfGrossPct(selectedLocation.stake)}% of gross revenue`
-                : 'No revenue share investment here'}
-            {selectedView !== 'all' ? ` · ${getMonthName(selectedMonth)} ${selectedYear}` : ''}
-          </p>
-          {/* Portfolio totals from the backend cover all time; single locations use placeholder data. */}
-          {selectedView === 'all' && (
-            <p className="text-[10px] uppercase tracking-wider text-brand/50 mt-1">All time</p>
+        <div className="min-w-0 md:flex-1 rounded-card border border-brand/25 bg-gradient-to-br from-brand/20 via-brand/10 to-brand/5 p-4 flex flex-col justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-medium uppercase tracking-wider text-text-primary whitespace-nowrap">
+              Your earnings
+            </p>
+            {!isNew && <div className="flex flex-shrink-0 rounded-pill bg-black/25 p-0.5" role="group" aria-label="Earnings period">
+              {EARNINGS_PERIODS.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={period === option.id}
+                  onClick={() => setPeriod(option.id)}
+                  className={cn(
+                    'rounded-pill px-3 py-1 text-xs font-medium transition-colors whitespace-nowrap',
+                    period === option.id ? 'bg-text-primary text-black' : 'text-text-primary/70 hover:text-text-primary'
+                  )}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>}
+          </div>
+          <div className="min-w-0">
+            <p className="text-3xl font-semibold text-text-primary truncate">{earnings}</p>
+            {isNew ? (
+              <p className="text-xs text-text-secondary mt-1">
+                You have not funded a deployment yet.{' '}
+                <button type="button" onClick={() => setActiveTab('deployments')} className="text-brand font-medium">
+                  Browse deployments →
+                </button>
+              </p>
+            ) : view === 'all' && (
+              <p className="text-xs text-text-secondary mt-1">Across all your deployments</p>
+            )}
+          </div>
+
+          {!isNew && (
+            <dl className="grid grid-cols-3 gap-3 border-t border-brand/20 pt-3">
+              {stats.map((stat) => (
+                <div key={stat.label} className="min-w-0">
+                  <dt className="text-xs text-text-secondary truncate">{stat.label}</dt>
+                  <dd className="mt-0.5 text-sm sm:text-base font-semibold text-text-primary truncate" title={stat.value}>
+                    {stat.value}
+                  </dd>
+                  {stat.note && <dd className="text-xs text-text-tertiary leading-snug">{stat.note}</dd>}
+                </div>
+              ))}
+            </dl>
           )}
         </div>
 
-        {/* Payout balance + CTA: commented out for now. To restore, uncomment this block
-            and the payoutBalance line above. */}
-        {/* <div className="bg-surface-2 border border-border rounded-card p-4 flex flex-col flex-1  justify-between gap-3 md:flex-1 md:items-start md:justify-center md:gap-2">
-          <div>
-            <p className="text-xs text-text-tertiary mb-1">Available for payout</p>
-            <p className="text-lg font-medium text-text-primary">{payoutBalance}</p>
-          </div>
-          {/* The API guide says not to implement payouts until the backend's payout
-              workflow is live, so the mock payout flow stays switched off for now. *\/}
-          <button
-            onClick={onRequestPayout}
-            disabled
-            className="btn-brand text-xs disabled:opacity-40 disabled:cursor-default md:w-full md:text-center"
-          >
-            Payouts coming soon
-          </button>
-        </div> */}
-
-        <MarketplaceBanner
-          className="flex-1"
-          onClick={() => {
-            trackMarketplaceBannerClicked()
-            navigate('/marketplace')
-          }}
-        />
-      </div>
-
-      {/* KPI grid */}
-      <div className="grid grid-cols-2 md:grid-cols-6 gap-2 md:flex-[2]">
-        <KpiCard label="Gross revenue" value={formatNaira(kpis.grossRevenue)} />
-        <KpiCard label="Net revenue" value={formatNaira(kpis.netRevenue)} />
-        <KpiCard label="Paystack fees" value={formatNaira(kpis.paystackFees)} />
-        <KpiCard label="WiFi users" value={kpis.wifiUsers} />
-        <KpiCard
-          label="Transactions"
-          value={<>{kpis.successfulTxns} <span className="text-xs font-normal text-text-tertiary">/ {kpis.totalTxns}</span></>}
-        />
-        <KpiCard label="Failed transactions" value={kpis.failedTxns} danger />
+        <div className="flex flex-col gap-2 md:w-72 md:flex-shrink-0">
+          {/* Hidden: payouts are automatic for now (paid on each payout date, no request
+              needed). To let investors request payouts instead, uncomment this line. */}
+          {/* {!isNew && <PayoutBanner />} */}
+          {/* Link to the referrals page, where the marketplace banner used to be. */}
+          <PageLinkBanner title="Referrals" subtitle="Share your code to earn 5%" onClick={() => navigate('/referrals')} />
+        </div>
       </div>
     </div>
   )
 }
 
-// ─── PageLinkBanner ──────────────────────────────────────────────────────────
+const formatDate = (iso: string) =>
+  new Date(iso).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' })
 
-// Same look as the marketplace banner, for links to other dashboard pages.
-function PageLinkBanner({ title, subtitle, onClick }: { title: string; subtitle: string; onClick: () => void }) {
+// ─── PayoutBanner ────────────────────────────────────────────────────────────
+
+// Requests a payout of the investor's available balance, across all their
+// deployments. Styled like the referrals link below it. One request at a time:
+// while one is pending, tapping shows it and lets the investor cancel it.
+// Not shown while payouts are automatic (see KPIStrip); exported so it stays compiled.
+export function PayoutBanner() {
+  const queryClient = useQueryClient()
+  const { user } = useAuthStore()
+  const { positions } = usePositions()
+  const portfolio = useInvestorDashboard().data?.portfolio
+  // The amount being requested, kept while the dialog is open: once the request is
+  // saved the available balance drops to zero, but the confirmation shows this.
+  const [requesting, setRequesting] = useState<Kobo | null>(null)
+  const [showingPending, setShowingPending] = useState(false)
+  const { data: payouts = [] } = useQuery({
+    queryKey: ['payouts', user?.id],
+    queryFn: getMyPayouts,
+    enabled: !!user,
+  })
+  const pending = payouts.find((p) => p.status === 'pending')
+
+  const summary = payoutSummary(positions)
+  // Released to the investor so far, less what has been paid and what is already requested.
+  const released = portfolio
+    ? nairaToKobo(Number(portfolio.distribution_paid) + Number(portfolio.distribution_available))
+    : summary.released
+  const paidOut = portfolio ? nairaToKobo(Number(portfolio.distribution_paid)) : summary.paidOut
+  const available = Math.max(0, released - paidOut - (pending?.amount ?? 0))
+  const currency = positions.revenue_share[0]?.currency ?? positions.fixed_return[0]?.currency ?? 'NGN'
+
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['payouts'] })
+  const request = useMutation({ mutationFn: (amount: Kobo) => requestPayout(amount, currency), onSuccess: refresh })
+  const cancel = useMutation({ mutationFn: (id: number) => cancelPayout(id), onSuccess: refresh })
+
+  const banner = pending
+    ? {
+        title: 'Payout requested',
+        subtitle: formatKobo(pending.amount, pending.currency),
+        onClick: () => setShowingPending(true),
+      }
+    : available > 0
+      ? { title: 'Request payout', subtitle: `${formatKobo(available, currency)} available`, onClick: () => setRequesting(available) }
+      : { title: 'Request payout', subtitle: 'Nothing is available to pay out yet', onClick: undefined }
+
   return (
-    <button
-      onClick={onClick}
-      className="flex-1 min-w-0 bg-brand/10 border border-brand/20 rounded-card px-4 py-3.5 flex items-center justify-between gap-2 text-left active:scale-[0.98] transition-transform"
-    >
-      <div className="min-w-0">
-        <p className="text-sm font-medium text-text-primary truncate">{title}</p>
-        <p className="text-xs text-text-tertiary mt-0.5 truncate">{subtitle}</p>
-      </div>
-      <span className="w-8 h-8 bg-brand/15 rounded-full flex items-center justify-center flex-shrink-0">
-        <svg className="w-4 h-4 text-brand" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-          <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
-        </svg>
-      </span>
-    </button>
+    <>
+      <PageLinkBanner
+        title={banner.title}
+        subtitle={banner.subtitle}
+        onClick={banner.onClick}
+        icon={
+          // Cash
+          <path strokeLinecap="round" strokeLinejoin="round" d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
+        }
+      />
+      <PayoutModal
+        open={requesting !== null}
+        amount={requesting ?? 0}
+        currency={currency}
+        onClose={() => setRequesting(null)}
+        onConfirm={() => request.mutateAsync(requesting ?? 0)}
+      />
+      <PendingPayoutModal
+        payout={showingPending ? pending ?? null : null}
+        onClose={() => setShowingPending(false)}
+        onCancelRequest={async (id) => {
+          await cancel.mutateAsync(id)
+          setShowingPending(false)
+        }}
+      />
+    </>
   )
 }
 
-// ─── MarketplaceBanner ───────────────────────────────────────────────────────
+// ─── PageLinkBanner ──────────────────────────────────────────────────────────
 
-export function MarketplaceBanner({ onClick, className }: { onClick: () => void; className?: string }) {
-  // Same query key as the marketplace page, so both share one cached request.
-  const { data: offers } = useQuery({ queryKey: ['offers'], queryFn: getOffers })
-  const activeCount = offers?.filter((o) => o.is_open && o.available_units > 0).length
+const GIFT_ICON = (
+  <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v13m0-13V6a2 2 0 112 2h-2zm0 0V5.5A2.5 2.5 0 109.5 8H12zm-7 4h14M5 12a2 2 0 110-4h14a2 2 0 110 4M5 12v7a2 2 0 002 2h10a2 2 0 002-2v-7" />
+)
 
+// A tappable row on the dashboard (referrals, payouts). Deliberately quieter than the
+// earnings card beside it. Without onClick it shows greyed out and does nothing.
+function PageLinkBanner({ title, subtitle, onClick, icon = GIFT_ICON }: {
+  title: string
+  subtitle: string
+  onClick?: () => void
+  icon?: ReactNode // the <path> of a 24×24 outline icon
+}) {
   return (
     <button
+      type="button"
       onClick={onClick}
-      className={cn(
-        'w-full bg-brand/10 border border-brand/20 rounded-card px-4 py-3.5 flex items-center justify-between gap-2 text-left active:scale-[0.98] transition-transform',
-        className
-      )}
+      disabled={!onClick}
+      className="w-full md:flex-1 rounded-card border border-border bg-surface-2 px-4 py-3 flex items-center gap-3 text-left transition-colors hover:border-border-strong active:scale-[0.99] disabled:opacity-50 disabled:cursor-default disabled:hover:border-border disabled:active:scale-100"
     >
-      <div>
-        <p className="text-[10px] text-brand/60 uppercase tracking-wider mb-0.5">FroNet Marketplace</p>
-        <p className="text-sm font-medium text-text-primary">Browse Active Offers</p>
-        {/* Hidden while loading or if offers can't be loaded, rather than showing a wrong count. */}
-        {activeCount !== undefined && (
-          <p className="text-xs text-text-tertiary mt-0.5">
-            {activeCount === 0
-              ? 'No active offers right now'
-              : `${activeCount} active offer${activeCount === 1 ? '' : 's'} available`}
-          </p>
-        )}
-      </div>
-      <span className="w-8 h-8 bg-brand/15 rounded-full flex items-center justify-center flex-shrink-0">
-        <svg className="w-4 h-4 text-brand" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-          <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+      <span className="w-8 h-8 rounded-full bg-brand/15 flex items-center justify-center flex-shrink-0">
+        <svg className="w-4 h-4 text-brand" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.25} aria-hidden="true">
+          {icon}
         </svg>
       </span>
+      <div className="flex-1 min-w-0">
+        <p className="text-sm font-semibold text-text-primary truncate">{title}</p>
+        <p className="text-xs text-text-tertiary mt-0.5 truncate">{subtitle}</p>
+      </div>
+      <svg className="w-4 h-4 text-text-tertiary flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+        <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+      </svg>
     </button>
   )
 }

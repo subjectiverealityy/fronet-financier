@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { useAuthStore } from '@/store/authStore'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { trackSignupStarted, trackSignupSuccess } from '@/lib/ga'
 import { register, getCurrentUser, toUser } from '@/lib/api'
 import { saveTokens } from '@/lib/session'
 
@@ -28,17 +27,17 @@ export default function SignupScreen() {
 
     setError('')
 
-    if (password !== confirmPassword) {
-      setError('Your passwords do not match.')
-      return
-    }
+    // BACKEND DOWN: password checks off so any value works; restore both.
+    // if (password !== confirmPassword) {
+    //   setError('Your passwords do not match.')
+    //   return
+    // }
+    //
+    // if (password.length < 8) {
+    //   setError('Your password must be at least 8 characters long.')
+    //   return
+    // }
 
-    if (password.length < 8) {
-      setError('Your password must be at least 8 characters long.')
-      return
-    }
-
-    trackSignupStarted()
     setLoading(true)
 
     try {
@@ -69,7 +68,6 @@ export default function SignupScreen() {
 
       setUser(toUser(apiUser))
 
-      trackSignupSuccess(email.trim())
       navigate('/')
     } catch (err) {
       const message =
@@ -106,7 +104,8 @@ export default function SignupScreen() {
 
             <input
               type="text"
-              required
+              // BACKEND DOWN: required check off; restore it.
+              // required
               autoComplete="given-name"
               value={firstName}
               onChange={(e) => setFirstName(e.target.value)}
@@ -121,7 +120,8 @@ export default function SignupScreen() {
 
             <input
               type="text"
-              required
+              // BACKEND DOWN: required check off; restore it.
+              // required
               autoComplete="family-name"
               value={lastName}
               onChange={(e) => setLastName(e.target.value)}
@@ -135,8 +135,9 @@ export default function SignupScreen() {
             </label>
 
             <input
-              type="email"
-              required
+              // BACKEND DOWN: email format and required checks off; restore both.
+              // type="email"
+              // required
               autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -152,8 +153,9 @@ export default function SignupScreen() {
 
             <input
               type="password"
-              required
-              minLength={8}
+              // BACKEND DOWN: required and length checks off; restore both.
+              // required
+              // minLength={8}
               autoComplete="new-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -168,8 +170,9 @@ export default function SignupScreen() {
 
             <input
               type="password"
-              required
-              minLength={8}
+              // BACKEND DOWN: required and length checks off; restore both.
+              // required
+              // minLength={8}
               autoComplete="new-password"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}

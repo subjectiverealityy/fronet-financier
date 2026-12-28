@@ -9,16 +9,19 @@ import type {
   Offer,
   Commitment,
   CommitmentPayload,
+  InvestorPositions,
   InvestorDashboard,
   KycSettings,
   Location,
+  Kobo,
   PayoutRequest,
   HealthCheckResponse,
   RegistrationPayload,
   LoginPayload,
   AuthResponse,
   ApiUser,
-  TokenRefreshResponse,
+  // BACKEND DOWN: only used by the token refresh below, which is commented out.
+  // TokenRefreshResponse,
   User,
   ApiProfile,
   ProfileUpdatePayload,
@@ -29,7 +32,15 @@ import type {
 } from '@/types'
 import { useApiStatusStore } from '@/store/apiStatusStore'
 import { useAuthStore } from '@/store/authStore'
-import { getAccessToken, getRefreshToken, saveTokens, clearTokens } from '@/lib/session'
+// BACKEND DOWN: stand-in commitment storage, used by getMyCommitments below.
+import { readDevCommitments } from '@/lib/devCommitments'
+// BACKEND DOWN: stand-in positions, used by getMyPositions below.
+import { readDevPositions } from '@/lib/devPositions'
+import { cancelDevPayout, createDevPayout, readDevPayouts } from '@/lib/devPayouts'
+// BACKEND DOWN: saveTokens and clearTokens were only used by the token refresh below.
+// import { getAccessToken, getRefreshToken, saveTokens, clearTokens } from '@/lib/session'
+import { getAccessToken, getRefreshToken } from '@/lib/session'
+import { toKycCheck } from './kyc'
 
 const BASE_URL = import.meta.env.VITE_API_URL
 
@@ -78,38 +89,40 @@ function toErrorMessage(status: number, body: unknown, fields: FieldErrors): str
 
 // Token refresh
 
-// Shared promise so concurrent 401s trigger a single refresh call.
-let refreshing: Promise<boolean> | null = null
-
-async function requestTokenRefresh(): Promise<boolean> {
-  const refresh = getRefreshToken()
-  if (!refresh) return false
-  try {
-    const res = await fetch(`${BASE_URL}/api/v1/auth/token/refresh/`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refresh }),
-    })
-    if (!res.ok) {
-      // Only clear if another tab hasn't already rotated in a newer token.
-      if (getRefreshToken() === refresh) clearTokens()
-      return false
-    }
-    saveTokens((await res.json()) as TokenRefreshResponse)
-    return true
-  } catch {
-    return false
-  }
-}
-
-function refreshAccessToken(): Promise<boolean> {
-  if (!refreshing) {
-    refreshing = requestTokenRefresh().finally(() => {
-      refreshing = null
-    })
-  }
-  return refreshing
-}
+// BACKEND DOWN: token refresh (POST /api/v1/auth/token/refresh/) is commented out
+// while the backend is down. Restore this block when it's back.
+// // Shared promise so concurrent 401s trigger a single refresh call.
+// let refreshing: Promise<boolean> | null = null
+//
+// async function requestTokenRefresh(): Promise<boolean> {
+//   const refresh = getRefreshToken()
+//   if (!refresh) return false
+//   try {
+//     const res = await fetch(`${BASE_URL}/api/v1/auth/token/refresh/`, {
+//       method: 'POST',
+//       headers: { 'Content-Type': 'application/json' },
+//       body: JSON.stringify({ refresh }),
+//     })
+//     if (!res.ok) {
+//       // Only clear if another tab hasn't already rotated in a newer token.
+//       if (getRefreshToken() === refresh) clearTokens()
+//       return false
+//     }
+//     saveTokens((await res.json()) as TokenRefreshResponse)
+//     return true
+//   } catch {
+//     return false
+//   }
+// }
+//
+// function refreshAccessToken(): Promise<boolean> {
+//   if (!refreshing) {
+//     refreshing = requestTokenRefresh().finally(() => {
+//       refreshing = null
+//     })
+//   }
+//   return refreshing
+// }
 
 // Clearing auth state makes ProtectedRoute redirect to sign in.
 const endSession = () => useAuthStore.getState().logout()
@@ -133,16 +146,19 @@ async function apiFetch<T>(path: string, options?: RequestInit, isRetry = false)
     if (err instanceof DOMException && err.name === 'AbortError') throw err
     // fetch rejects when no HTTP response was received (offline, DNS, CORS, server down)
     useApiStatusStore.getState().reportNetworkFailure()
-    throw new Error("Can't reach the server, check your connection.")
+    throw new Error('Cannot reach the server. Check your connection.')
   }
   useApiStatusStore.getState().clearNetworkFailure()
 
-  // One refresh attempt per request, only when there is a session to refresh.
-  if (res.status === 401 && getRefreshToken() && !isRetry) {
-    if (await refreshAccessToken()) return apiFetch<T>(path, options, true)
-    // Token gone means the server rejected it; still present means a network blip.
-    if (!getRefreshToken()) endSession()
-  }
+  // BACKEND DOWN: refresh-and-retry on 401 is commented out, so a 401 just shows
+  // as an error instead of signing you out. Restore when the backend is back.
+  // // One refresh attempt per request, only when there is a session to refresh.
+  // if (res.status === 401 && getRefreshToken() && !isRetry) {
+  //   if (await refreshAccessToken()) return apiFetch<T>(path, options, true)
+  //   // Token gone means the server rejected it; still present means a network blip.
+  //   if (!getRefreshToken()) endSession()
+  // }
+  void isRetry // BACKEND DOWN: only used by the block above; delete this line when restoring it.
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({}))
@@ -154,41 +170,83 @@ async function apiFetch<T>(path: string, options?: RequestInit, isRetry = false)
 
 // Auth
 
-export const register = (payload: RegistrationPayload) =>
-  apiFetch<AuthResponse>('/api/v1/auth/registration/', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  })
+// BACKEND DOWN: stand-in sign-in while the backend is down, so the design can be
+// worked on. Any email and password (even empty) signs in as a placeholder user,
+// and no auth request is sent. Search the project for "BACKEND DOWN" to find every
+// change, then restore the commented-out originals and delete these stand-ins.
+const DEV_USER_KEY = 'fronet-dev-user'
 
-export const login = (payload: LoginPayload) =>
-  apiFetch<AuthResponse>('/api/v1/auth/login/', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  })
+function devUser(): ApiUser {
+  try {
+    const saved = localStorage.getItem(DEV_USER_KEY)
+    if (saved) return JSON.parse(saved) as ApiUser
+  } catch {
+    // fall through to the default placeholder
+  }
+  return { pk: 1, email: 'designer@example.com', first_name: 'Design', last_name: 'Preview', full_name: '', is_staff: false, date_joined: new Date().toISOString() }
+}
+
+async function devSignIn(email: string, firstName = '', lastName = ''): Promise<AuthResponse> {
+  const fallback = devUser()
+  const user: ApiUser = {
+    ...fallback,
+    email: email || fallback.email,
+    first_name: firstName || fallback.first_name,
+    last_name: lastName || fallback.last_name,
+  }
+  try {
+    localStorage.setItem(DEV_USER_KEY, JSON.stringify(user))
+  } catch {
+    // the placeholder user just won't survive a reload
+  }
+  // The refresh token is saved by the screens, which keeps you signed in on reload.
+  return { access: 'dev-access', refresh: 'dev-refresh', user }
+}
+
+// BACKEND DOWN: original call, restore when the backend is back.
+// export const register = (payload: RegistrationPayload) =>
+//   apiFetch<AuthResponse>('/api/v1/auth/registration/', {
+//     method: 'POST',
+//     body: JSON.stringify(payload),
+//   })
+export const register = (payload: RegistrationPayload) =>
+  devSignIn(payload.email, payload.first_name, payload.last_name)
+
+// BACKEND DOWN: original call, restore when the backend is back.
+// export const login = (payload: LoginPayload) =>
+//   apiFetch<AuthResponse>('/api/v1/auth/login/', {
+//     method: 'POST',
+//     body: JSON.stringify(payload),
+//   })
+export const login = (payload: LoginPayload) => devSignIn(payload.email)
 
 // Sends the refresh token so the backend can revoke it. Plain fetch: a logout
 // should not trigger a token refresh and retry. Clearing local tokens is the real
 // logout, so it happens even if the request fails.
 export async function signOut() {
-  const access = getAccessToken()
-  const refresh = getRefreshToken()
-  try {
-    await fetch(`${BASE_URL}/api/v1/auth/logout/`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(access ? { Authorization: `Bearer ${access}` } : {}),
-      },
-      body: JSON.stringify(refresh ? { refresh } : {}),
-    })
-  } catch {
-    // ignore: local logout below still signs the user out
-  } finally {
-    endSession()
-  }
+  // BACKEND DOWN: logout request commented out; signing out is just local for now.
+  // const access = getAccessToken()
+  // const refresh = getRefreshToken()
+  // try {
+  //   await fetch(`${BASE_URL}/api/v1/auth/logout/`, {
+  //     method: 'POST',
+  //     headers: {
+  //       'Content-Type': 'application/json',
+  //       ...(access ? { Authorization: `Bearer ${access}` } : {}),
+  //     },
+  //     body: JSON.stringify(refresh ? { refresh } : {}),
+  //   })
+  // } catch {
+  //   // ignore: local logout below still signs the user out
+  // } finally {
+  //   endSession()
+  // }
+  endSession()
 }
 
-export const getCurrentUser = () => apiFetch<ApiUser>('/api/v1/auth/user/')
+// BACKEND DOWN: original call, restore when the backend is back.
+// export const getCurrentUser = () => apiFetch<ApiUser>('/api/v1/auth/user/')
+export const getCurrentUser = async () => devUser()
 
 // Map the backend user into the frontend User model.
 export const toUser = (apiUser: ApiUser): User => ({
@@ -197,19 +255,21 @@ export const toUser = (apiUser: ApiUser): User => ({
   firstName: apiUser.first_name,
   lastName: apiUser.last_name,
   email: apiUser.email,
-  kycStatus: 'none',
+  kyc: { personal: toKycCheck(apiUser.kyc?.personal), business: toKycCheck(apiUser.kyc?.business) },
   role: 'prospect',
 })
 
 // On app load: trade the stored refresh token for an access token, then load the user.
 export async function restoreSession(): Promise<User | null> {
   if (!getRefreshToken()) return null
-  if (!(await refreshAccessToken())) return null
-  try {
-    return toUser(await getCurrentUser())
-  } catch {
-    return null
-  }
+  // BACKEND DOWN: original restore, put back when the backend is back.
+  // if (!(await refreshAccessToken())) return null
+  // try {
+  //   return toUser(await getCurrentUser())
+  // } catch {
+  //   return null
+  // }
+  return toUser(devUser())
 }
 
 // Profile
@@ -225,27 +285,54 @@ export const updateMyProfile = (payload: ProfileUpdatePayload) =>
 
 // Passwords
 
-export const changePassword = (payload: ChangePasswordPayload) =>
-  apiFetch<DetailResponse>('/api/v1/auth/password/change/', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  })
+// BACKEND DOWN: the three password calls below are commented out and always
+// succeed without contacting the backend. Restore the originals when it's back.
 
-export const requestPasswordReset = (email: string) =>
-  apiFetch<DetailResponse>('/api/v1/auth/password/reset/', {
-    method: 'POST',
-    body: JSON.stringify({ email }),
-  })
+// export const changePassword = (payload: ChangePasswordPayload) =>
+//   apiFetch<DetailResponse>('/api/v1/auth/password/change/', {
+//     method: 'POST',
+//     body: JSON.stringify(payload),
+//   })
+export const changePassword = async (payload: ChangePasswordPayload): Promise<DetailResponse> => {
+  void payload
+  return { detail: 'New password has been saved.' }
+}
 
-export const confirmPasswordReset = (payload: ResetPasswordConfirmPayload) =>
-  apiFetch<DetailResponse>('/api/v1/auth/password/reset/confirm/', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  })
+// export const requestPasswordReset = (email: string) =>
+//   apiFetch<DetailResponse>('/api/v1/auth/password/reset/', {
+//     method: 'POST',
+//     body: JSON.stringify({ email }),
+//   })
+export const requestPasswordReset = async (email: string): Promise<DetailResponse> => {
+  void email
+  return { detail: 'Password reset e-mail has been sent.' }
+}
+
+// export const confirmPasswordReset = (payload: ResetPasswordConfirmPayload) =>
+//   apiFetch<DetailResponse>('/api/v1/auth/password/reset/confirm/', {
+//     method: 'POST',
+//     body: JSON.stringify(payload),
+//   })
+export const confirmPasswordReset = async (payload: ResetPasswordConfirmPayload): Promise<DetailResponse> => {
+  void payload
+  return { detail: 'Password has been reset with the new password.' }
+}
 
 // Referrals
 
-export const getMyReferrals = () => apiFetch<ReferralDetails>('/api/v1/referrals/me/')
+// BACKEND DOWN: referrals call commented out so the Referrals page design can be
+// tested; it returns the stand-in data below instead. Restore the original when
+// the backend is back.
+// export const getMyReferrals = () => apiFetch<ReferralDetails>('/api/v1/referrals/me/')
+export const getMyReferrals = async (): Promise<ReferralDetails> => ({
+  referral_code: 'FRONET-DEMO',
+  total_referrals: 3,
+  referrals: [
+    { email: 'ada.okafor@example.com', date_joined: '2026-12-02T09:15:00Z', status: 'completed', referred_at: '2026-12-02T09:15:00Z' },
+    { email: 'tunde.bello@example.com', date_joined: '2026-10-18T14:40:00Z', status: 'completed', referred_at: '2026-10-18T14:40:00Z' },
+    { email: 'chioma.eze@example.com', date_joined: '2026-06-05T11:05:00Z', status: 'pending', referred_at: '2026-06-05T11:05:00Z' },
+  ],
+})
 
 // Health Check
 export async function checkApiHealth(): Promise<HealthCheckResponse> {
@@ -343,13 +430,28 @@ export const createCommitment = (slug: string, payload: CommitmentPayload) =>
     body: JSON.stringify(payload),
   })
 
-// Payouts 
+// The signed-in user's commitments, newest last, so the app can show where each
+// one stands (pending, confirmed or failed) after a reload.
+// PROPOSED endpoint: the backend doesn't list commitments yet. Confirm the path and
+// shape with it, then use this:
+// export const getMyCommitments = () => apiFetch<Commitment[]>('/api/v1/financing/commitments/me/')
+// BACKEND DOWN: reads the stand-in commitments saved in this browser instead.
+export const getMyCommitments = async (): Promise<Commitment[]> => readDevCommitments()
 
-export const getPayoutHistory = () =>
-  apiFetch<PayoutRequest[]>('/financier/payouts')
+// PROPOSED endpoint: what the investor holds (verified investments), per deployment.
+// Confirm the path and shape with the backend, then use this:
+// export const getMyPositions = () => apiFetch<InvestorPositions>('/api/v1/financing/positions/me/')
+// BACKEND DOWN: sample positions plus confirmed sample commitments instead.
+export const getMyPositions = async (): Promise<InvestorPositions> => readDevPositions()
 
-export const requestPayout = (payload: { amount: number }) =>
-  apiFetch<PayoutRequest>('/financier/payouts/request', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  })
+// Payouts. PROPOSED endpoints (see the PayoutRequest type); confirm the paths and
+// shapes with the backend, then use these:
+// export const getMyPayouts = () => apiFetch<PayoutRequest[]>('/api/v1/financing/payouts/me/')
+// export const requestPayout = (amount: Kobo) =>
+//   apiFetch<PayoutRequest>('/api/v1/financing/payouts/', { method: 'POST', body: JSON.stringify({ amount }) })
+// export const cancelPayout = (id: number) =>
+//   apiFetch<void>(`/api/v1/financing/payouts/${id}/cancel/`, { method: 'POST' })
+// BACKEND DOWN: stand-ins kept in this browser instead.
+export const getMyPayouts = async (): Promise<PayoutRequest[]> => readDevPayouts()
+export const requestPayout = (amount: Kobo, currency: string) => createDevPayout(amount, currency)
+export const cancelPayout = async (id: number) => cancelDevPayout(id)

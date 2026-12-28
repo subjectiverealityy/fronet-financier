@@ -1,7 +1,7 @@
 import { create } from 'zustand'
-import { trackLoginSuccess, trackLogout } from '@/lib/ga'
 import { clearTokens } from '@/lib/session'
 import type { User } from '@/types'
+import { NO_KYC } from '@/lib/kyc'
 
 interface AuthState {
   user: User | null
@@ -13,12 +13,26 @@ interface AuthState {
   logout: () => void
 }
 
+// AUTH REMOVED: there's no sign-in for now, so everyone is this guest user and the
+// app opens straight onto the dashboard. To bring auth back, search the code for
+// "AUTH REMOVED", then restore the commented-out initial state below.
+export const GUEST_USER: User = {
+  id: 'guest',
+  name: 'Guest',
+  email: '',
+  kyc: NO_KYC,
+  role: 'partner',
+}
+
 export const useAuthStore = create<AuthState>()((set) => ({
-  user: null,
-  isAuthenticated: false,
-  isRestoring: true,
+  // AUTH REMOVED: original initial state.
+  // user: null,
+  // isAuthenticated: false,
+  // isRestoring: true,
+  user: GUEST_USER,
+  isAuthenticated: true,
+  isRestoring: false,
   setUser: (user) => {
-    trackLoginSuccess()
     set({ user, isAuthenticated: true })
   },
   // Edits to the signed-in user (e.g. profile save).
@@ -34,7 +48,6 @@ export const useAuthStore = create<AuthState>()((set) => ({
     )
   },
   logout: () => {
-    trackLogout()
     clearTokens()
     set({ user: null, isAuthenticated: false })
   },

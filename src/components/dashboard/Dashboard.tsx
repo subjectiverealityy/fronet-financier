@@ -1,22 +1,15 @@
-import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { useDashboardStore } from '@/store/dashboardStore'
 import { useAuthStore } from '@/store/authStore'
 import { Chip } from '@/components/ui'
-import {
-  trackDashboardTabClicked,
-  trackProfileViewed,
-  trackPayoutCompleted,
-  trackPayoutInitiated,
-} from '@/lib/ga'
-import LocationDropdown from './LocationDropdown'
+import DeploymentPicker from './DeploymentPicker'
+import AppHeader from '@/components/layout/AppHeader'
 import { RevenueTab, TransactionsTab, NetworkTab } from './tabs/RevenueTab'
 import { KPIStrip } from './PeriodSelector'
-import { MOCK_KPIS } from './mockKpis'
-import PayoutModal from './PayoutModal'
+import { MarketplaceOffers } from '@/components/marketplace/Marketplace'
 import type { DashboardTab } from '@/types'
 
 const TABS: { id: DashboardTab; label: string }[] = [
+  { id: 'deployments', label: 'Deployments' },
   { id: 'revenue', label: 'Revenue' },
   { id: 'network', label: 'Network' },
   { id: 'transactions', label: 'Transactions' },
@@ -24,54 +17,16 @@ const TABS: { id: DashboardTab; label: string }[] = [
 
 export default function Dashboard() {
   const { activeTab, setActiveTab } = useDashboardStore()
-  const [dropdownOpen, setDropdownOpen] = useState(false)
-  const [payoutModalOpen, setPayoutModalOpen] = useState(false)
-  const navigate = useNavigate()
   useAuthStore()
 
-  async function handleConfirmPayout() {
-    trackPayoutInitiated()
-    await new Promise((r) => setTimeout(r, 1000))
-    trackPayoutCompleted()
-  }
-
   return (
-    <div className="min-h-dvh bg-surface-base flex flex-col max-w-md md:max-w-full mx-auto">
-      {/* Topbar */}
-      <div className="bg-surface-1 border-b border-border safe-top relative z-20">
-        <div className="px-4 md:px-6 pt-4 pb-3">
-          <div className="flex items-center justify-between mb-4">
-            <p className="text-lg font-bold text-text-primary">Fronet Financier</p>
-            <button
-              type="button"
-              onClick={() => {
-                trackProfileViewed()
-                navigate('/profile')
-              }}
-              className="w-7 h-7 rounded-full border border-border bg-surface-2 flex items-center justify-center text-text-secondary"
-              aria-label="Open profile"
-            >
-              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14c-4.418 0-8 2.239-8 5v1h16v-1c0-2.761-3.582-5-8-5z" />
-              </svg>
-            </button>
-          </div>
-          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2">
-            <LocationDropdown
-              open={dropdownOpen}
-              onToggle={() => setDropdownOpen((o) => !o)}
-              onClose={() => setDropdownOpen(false)}
-            />
-            {/* Date range buttons (PeriodSelector) are hidden until the backend can filter
-                figures by date; render <PeriodSelector /> here again to bring them back. */}
-          </div>
-        </div>
-      </div>
+    <div className="min-h-dvh bg-surface-base flex flex-col w-full">
+      {/* Date range buttons (PeriodSelector) are hidden until the backend can filter
+          figures by date; render <PeriodSelector /> under the header again to bring them back. */}
+      <AppHeader />
 
       {/* KPI strip */}
       <div className="bg-surface-1 border-b border-border px-4 md:px-6 py-3 flex flex-col gap-2">
-        {/* Payout card is commented out in KPIStrip; when restoring it, also pass:
-            onRequestPayout={() => setPayoutModalOpen(true)} */}
         <KPIStrip />
       </div>
 
@@ -82,33 +37,22 @@ export default function Dashboard() {
             key={tab.id}
             label={tab.label}
             active={activeTab === tab.id}
-            onClick={() => {
-              setActiveTab(tab.id)
-              trackDashboardTabClicked(tab.id)
-            }}
+            onClick={() => setActiveTab(tab.id)}
           />
         ))}
       </div>
 
       {/* Scrollable content */}
       <div className="flex-1 overflow-y-auto px-4 md:px-6 py-3 flex flex-col gap-3 safe-bottom">
+        {/* The Deployments tab places the deployment picker above its radio buttons;
+            the other tabs show it first. */}
+        {activeTab !== 'deployments' && <div className="flex md:max-w-md"><DeploymentPicker /></div>}
+        {/* The marketplace's offers, with a funding-status filter. */}
+        {activeTab === 'deployments' && <MarketplaceOffers />}
         {activeTab === 'revenue' && <RevenueTab />}
-        {activeTab === 'transactions' && <TransactionsTab />}
         {activeTab === 'network' && <NetworkTab />}
+        {activeTab === 'transactions' && <TransactionsTab />}
       </div>
-
-      {/* Overlay to close dropdown */}
-      {dropdownOpen && (
-        <div className="fixed inset-0 z-10 bg-black/40" onClick={() => setDropdownOpen(false)} />
-      )}
-
-      {/* Payout modal */}
-      <PayoutModal
-        open={payoutModalOpen}
-        balance={MOCK_KPIS.payoutBalance}
-        onClose={() => setPayoutModalOpen(false)}
-        onConfirm={handleConfirmPayout}
-      />
     </div>
   )
 }

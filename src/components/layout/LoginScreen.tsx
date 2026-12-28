@@ -77,8 +77,9 @@ export default function LoginScreen() {
             </label>
 
             <input
-              type="email"
-              required
+              // BACKEND DOWN: email format and required checks off; restore both.
+              // type="email"
+              // required
               autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -94,7 +95,8 @@ export default function LoginScreen() {
 
             <input
               type="password"
-              required
+              // BACKEND DOWN: required check off; restore it.
+              // required
               autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}

@@ -29,7 +29,7 @@ export const useDashboardStore = create<DashboardState>((set) => ({
   selectedRange: '30d',
   customStartDate: toInputDate(new Date(new Date().getFullYear(), new Date().getMonth() - 1, new Date().getDate())),
   customEndDate: toInputDate(new Date()),
-  activeTab: 'revenue',
+  activeTab: 'deployments',
   setSelectedView: (view) => set({ selectedView: view }),
   setSelectedMonth: (month) => set({ selectedMonth: month }),
   setSelectedYear: (year) => set({ selectedYear: year }),

@@ -37,6 +37,12 @@ export default {
         sans: ['Manrope', 'system-ui', 'sans-serif'],
         mono: ['DM Mono', 'monospace'],
       },
+      // Type scale: use only these sizes, never arbitrary ones like text-[11px].
+      //   text-xs   12px  the smallest: labels, captions, helper text, badges
+      //   text-sm   14px  body text, list rows, buttons, inputs, tabs
+      //   text-base 16px  card titles, deployment names, figures in tiles
+      //   text-2xl  24px  page headings, the main figure in a dialog
+      //   text-3xl  30px  the earnings figure at the top of the dashboard
       borderRadius: {
         card: '12px',
         pill: '9999px',

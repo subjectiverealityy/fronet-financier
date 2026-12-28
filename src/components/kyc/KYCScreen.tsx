@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuthStore } from '@/store/authStore'
 import { getKycSettings, updateKycSettings, ApiError } from '@/lib/api'
-import { trackKycSubmitted, trackKycSuccess, trackResidencySelected } from '@/lib/ga'
+import SubPageLayout from '@/components/layout/SubPageLayout'
 
 export default function KYCScreen() {
   const navigate = useNavigate()
@@ -40,7 +40,6 @@ export default function KYCScreen() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    trackKycSubmitted(residency)
     setError('')
     setLoading(true)
     try {
@@ -53,9 +52,10 @@ export default function KYCScreen() {
       )
       queryClient.setQueryData(kycKey, saved)
       // PLACEHOLDER: the backend has no KYC status yet, so this stays local.
-      updateUser({ kycStatus: 'pending' })
+      if (user && user.kyc.personal.status !== 'verified') {
+        updateUser({ kyc: { ...user.kyc, personal: { status: 'pending' } } })
+      }
       setDone(true)
-      trackKycSuccess(residency)
     } catch (err) {
       setError(
         err instanceof Error
@@ -68,18 +68,9 @@ export default function KYCScreen() {
   }
 
   return (
-    <div className="min-h-dvh bg-surface-base flex flex-col max-w-md md:max-w-none mx-auto w-full">
-      <div className="bg-surface-1 border-b border-border px-4 md:px-6 py-4 safe-top flex items-center gap-3">
-        <button onClick={() => navigate(-1)} className="w-8 h-8 flex items-center justify-center text-text-tertiary">
-          <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
-          </svg>
-        </button>
-        <p className="text-base font-medium text-text-primary">Identity verification</p>
-      </div>
-
-      <div className="flex-1 px-4 md:px-6 py-6 md:py-12 safe-bottom flex flex-col md:flex-row md:items-start md:justify-center md:gap-16">
-        <div className="hidden md:block md:max-w-sm md:pt-2">
+    <SubPageLayout title="Identity verification">
+      <div className="flex flex-col md:flex-row md:items-start md:gap-10 md:pt-4">
+        <div className="hidden md:block md:w-80 md:flex-shrink-0 md:pt-2">
           <p className="text-2xl font-semibold text-text-primary mb-3">Verify your identity</p>
           <p className="text-sm text-text-secondary leading-relaxed mb-6">
             To invest in FroNet deployments, we need to verify your identity. We tailor the verification path for local and diaspora financiers so onboarding stays clear and compliant.
@@ -98,7 +89,7 @@ export default function KYCScreen() {
           </div>
         </div>
 
-        <div className="w-full max-w-md">
+        <div className="w-full md:flex-1 md:min-w-0">
           {done ? (
             <div className="flex flex-col items-center justify-center flex-1 text-center gap-4 py-12">
               <div className="w-14 h-14 rounded-full bg-brand/10 border border-brand/20 flex items-center justify-center">
@@ -130,20 +121,14 @@ export default function KYCScreen() {
                   <div className="flex gap-2">
                     <button
                       type="button"
-                      onClick={() => {
-                        setResidency('nigeria')
-                        trackResidencySelected('nigeria')
-                      }}
+                      onClick={() => setResidency('nigeria')}
                       className={`flex-1 rounded-pill border px-3 py-2 text-sm ${residency === 'nigeria' ? 'border-brand bg-brand/10 text-brand' : 'border-border text-text-secondary'}`}
                     >
                       Nigeria
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        setResidency('diaspora')
-                        trackResidencySelected('diaspora')
-                      }}
+                      onClick={() => setResidency('diaspora')}
                       className={`flex-1 rounded-pill border px-3 py-2 text-sm ${residency === 'diaspora' ? 'border-brand bg-brand/10 text-brand' : 'border-border text-text-secondary'}`}
                     >
                       Outside Nigeria
@@ -245,6 +230,6 @@ export default function KYCScreen() {
           )}
         </div>
       </div>
-    </div>
+    </SubPageLayout>
   )
 }

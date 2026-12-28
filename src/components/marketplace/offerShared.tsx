@@ -1,14 +1,23 @@
-// Pieces shared by the marketplace offer cards and the offer detail page.
+// Pieces of the offer cards in the dashboard's Deployments tab.
 import type { Offer, DeploymentStage } from '@/types'
 import { formatMoney } from '@/lib/utils'
+import { offerName } from './offerName'
+import { PRODUCT_LABELS, offerProduct } from './product'
 
-// PLACEHOLDER: offers from the backend have no rooms, install cost, deployment
-// stage or GPS link yet. Replace these once the backend adds them.
+// PLACEHOLDER: offers from the backend have no rooms, install cost or deployment
+// stage yet. Replace these once the backend adds them.
 const PLACEHOLDER = {
   rooms: '—',
   costOfInstall: '—',
   stage: 'paid' as DeploymentStage,
-  gps: '',
+}
+
+// The offer's exact pin when the backend sends one; until then, a Google Maps
+// search for the site's name and location.
+function gpsLink(offer: Offer) {
+  if (offer.gps_url) return offer.gps_url
+  const query = [offer.deployment_name || offer.title, offer.location].filter(Boolean).join(', ')
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`
 }
 
 const STAGES: DeploymentStage[] = ['paid', 'procured', 'invested', 'live']
@@ -33,11 +42,11 @@ function fundingWindow(offer: Offer): string | null {
 
 function StatRow({ stats }: { stats: { label: string; value: string }[] }) {
   return (
-    <div className="grid grid-cols-3 border border-border rounded-lg overflow-hidden">
+    <div className="grid grid-cols-3 border border-border rounded-card overflow-hidden">
       {stats.map((s, i) => (
-        <div key={s.label} className={['px-2.5 py-2 min-w-0', i < 2 ? 'border-r border-border' : ''].join(' ')}>
-          <p className="text-[10px] text-text-tertiary mb-1">{s.label}</p>
-          <p className="text-sm font-medium text-text-primary truncate" title={s.value}>{s.value}</p>
+        <div key={s.label} className={['px-2.5 py-2 min-w-0 flex flex-col justify-between', i < 2 ? 'border-r border-border' : ''].join(' ')}>
+          <p className="stat-label mb-1">{s.label}</p>
+          <p className="text-sm font-semibold text-text-primary truncate" title={s.value}>{s.value}</p>
         </div>
       ))}
     </div>
@@ -45,25 +54,22 @@ function StatRow({ stats }: { stats: { label: string; value: string }[] }) {
 }
 
 // Title, location, summary, the two stat rows, funding dates, risk note and terms.
-export function OfferBody({ offer, onTitleClick }: { offer: Offer; onTitleClick?: () => void }) {
+export function OfferBody({ offer }: { offer: Offer }) {
   const fundingDates = fundingWindow(offer)
 
   return (
     <div className="px-4 py-3 border-b border-border">
-      {onTitleClick ? (
-        <button onClick={onTitleClick} className="text-base font-medium text-text-primary mb-0.5 text-left">
-          {offer.title}
-        </button>
-      ) : (
-        <p className="text-base font-medium text-text-primary mb-0.5">{offer.title}</p>
-      )}
+      <div className="flex items-start justify-between gap-2 mb-0.5">
+        <p className="text-base font-medium text-text-primary">{offerName(offer)}</p>
+        <span className="flex-shrink-0 rounded-pill border border-brand/30 bg-brand/10 px-2 py-0.5 text-xs font-medium text-brand">
+          {PRODUCT_LABELS[offerProduct(offer)]}
+        </span>
+      </div>
       <p className="text-xs text-text-tertiary mb-2">
-        {offer.location}{' '}
-        {PLACEHOLDER.gps ? (
-          <a href={PLACEHOLDER.gps} target="_blank" rel="noreferrer" className="text-brand">(GPS Location)</a>
-        ) : (
-          <span title="Location link coming soon">(GPS Location)</span>
-        )}
+        {offer.location} ·{' '}
+        <a href={gpsLink(offer)} target="_blank" rel="noreferrer" className="text-brand underline underline-offset-2">
+          GPS Location
+        </a>
       </p>
       {offer.summary && (
         <p className="text-xs text-text-secondary mb-3 leading-relaxed">{offer.summary}</p>
@@ -115,7 +121,7 @@ export function DeploymentTracker() {
             <div key={stage} className="flex items-center flex-1 last:flex-none">
               <div className="flex flex-col items-center">
                 <div className={[
-                  'w-5 h-5 rounded-full flex items-center justify-center text-[9px] font-bold flex-shrink-0',
+                  'w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0',
                   done ? 'bg-brand text-black' : current ? 'bg-white text-black' : 'bg-surface-2 border border-border-strong text-text-tertiary',
                 ].join(' ')}>
                   {done ? (
@@ -125,7 +131,7 @@ export function DeploymentTracker() {
                   ) : i + 1}
                 </div>
                 <p className={[
-                  'text-[9px] mt-1 text-center leading-tight',
+                  'text-xs mt-1 text-center leading-tight',
                   done ? 'text-brand font-semibold' : current ? 'text-white font-semibold' : 'text-text-tertiary',
                 ].join(' ')}>
                   {STAGE_LABELS[stage]}
@@ -147,7 +153,7 @@ export function FundingTotal({ offer }: { offer: Offer }) {
 
   return (
     <div>
-      <p className="text-xs text-text-tertiary">Funding</p>
+      <p className="text-xs text-text-tertiary">Funding progress</p>
       <p className="text-sm font-medium text-text-primary">
         {formatMoney(raised, offer.currency)} <span className="text-text-tertiary font-normal">/ {formatMoney(offer.target_amount, offer.currency)}</span>
       </p>

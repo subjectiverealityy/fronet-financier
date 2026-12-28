@@ -25,15 +25,16 @@ export default function ResetPasswordScreen() {
 
     setError('')
 
-    if (password !== confirmPassword) {
-      setError('Your passwords do not match.')
-      return
-    }
-
-    if (password.length < 8) {
-      setError('Your password must be at least 8 characters long.')
-      return
-    }
+    // BACKEND DOWN: password checks off so any value works; restore both.
+    // if (password !== confirmPassword) {
+    //   setError('Your passwords do not match.')
+    //   return
+    // }
+    //
+    // if (password.length < 8) {
+    //   setError('Your password must be at least 8 characters long.')
+    //   return
+    // }
 
     setLoading(true)
 
@@ -64,7 +65,9 @@ export default function ResetPasswordScreen() {
     }
   }
 
-  const linkIsIncomplete = !uid || !token
+  // BACKEND DOWN: the form shows even without a reset link; restore the check.
+  // const linkIsIncomplete = !uid || !token
+  const linkIsIncomplete = false
 
   return (
     <div className="min-h-dvh bg-surface-base flex flex-col items-center justify-center px-6 safe-top safe-bottom">
@@ -90,8 +93,9 @@ export default function ResetPasswordScreen() {
 
               <input
                 type="password"
-                required
-                minLength={8}
+                // BACKEND DOWN: required and length checks off; restore both.
+                // required
+                // minLength={8}
                 autoComplete="new-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -106,8 +110,9 @@ export default function ResetPasswordScreen() {
 
               <input
                 type="password"
-                required
-                minLength={8}
+                // BACKEND DOWN: required and length checks off; restore both.
+                // required
+                // minLength={8}
                 autoComplete="new-password"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}

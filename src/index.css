@@ -21,6 +21,17 @@
     overscroll-behavior: none;
   }
 
+  /* No up/down arrows in number inputs: the units field has its own − and + buttons. */
+  input[type='number'] {
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+  input[type='number']::-webkit-inner-spin-button,
+  input[type='number']::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+
   /* Custom scrollbar */
   ::-webkit-scrollbar {
     width: 0px;
@@ -38,25 +49,72 @@
   }
 
   .card-title {
-    @apply text-sm font-medium text-text-primary;
+    @apply text-base font-semibold text-text-primary;
   }
 
   .card-subtitle {
     @apply text-xs text-text-tertiary mt-0.5;
   }
 
+  /* A small boxed figure inside a card: label on top, value below. Labels are
+     sentence case everywhere (no uppercase), so every figure reads the same. */
+  .stat-tile {
+    @apply rounded-card border border-border bg-surface-2/60 p-3 min-w-0;
+  }
+
+  .stat-label {
+    @apply text-xs leading-snug text-text-tertiary;
+  }
+
+  .stat-value {
+    @apply mt-1 text-base font-semibold text-text-primary truncate;
+  }
+
+  /* A boxed row inside a card, e.g. one investment in a list. */
+  .inset-row {
+    @apply rounded-card border border-border bg-surface-2/60;
+  }
+
+  /* Radio button drawn to match the dark theme: a thin ring, with a small brand
+     dot when selected (the browser's default is a large white circle). */
+  .radio {
+    @apply appearance-none w-4 h-4 rounded-full border border-border-strong bg-transparent
+           grid place-content-center flex-shrink-0 cursor-pointer transition-colors;
+  }
+
+  .radio::before {
+    content: '';
+    @apply w-2 h-2 rounded-full bg-brand scale-0 transition-transform;
+  }
+
+  .radio:checked {
+    @apply border-brand;
+  }
+
+  .radio:checked::before {
+    @apply scale-100;
+  }
+
+  .radio:focus-visible {
+    @apply outline outline-2 outline-offset-2 outline-brand;
+  }
+
+  .radio:disabled {
+    @apply opacity-50 cursor-default;
+  }
+
   .btn-brand {
-    @apply bg-brand text-surface-base text-xs font-semibold px-4 py-2 rounded-pill
+    @apply bg-brand text-surface-base text-sm font-semibold px-4 py-2 rounded-pill
            active:scale-95 transition-transform;
   }
 
   .btn-ghost {
-    @apply bg-surface-2 border border-border text-text-secondary text-xs font-medium
+    @apply bg-surface-2 border border-border text-text-secondary text-sm font-medium
            px-4 py-2 rounded-pill active:scale-95 transition-transform;
   }
 
   .chip {
-    @apply text-sm py-2.5 px-3.5 border-b-2 border-transparent text-text-tertiary
+    @apply text-sm py-2.5 px-3 sm:px-3.5 border-b-2 border-transparent text-text-tertiary
            cursor-pointer whitespace-nowrap transition-colors;
   }
 
@@ -90,7 +148,7 @@
   }
 
   .badge {
-    @apply text-[10px] font-semibold px-2 py-0.5 rounded;
+    @apply text-xs font-semibold px-2 py-0.5 rounded;
   }
 
   .badge-success {

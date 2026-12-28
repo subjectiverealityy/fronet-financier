@@ -55,6 +55,11 @@ export const MONTHS = Array.from({ length: 12 }, (_, i) => ({
 export const YEARS = [2024, 2025, 2026]
 
 // For backend amounts: decimal strings or numbers in a given currency code.
+// For the PROPOSED position shapes, which hold integer kobo (₦1 = 100 kobo).
+export const koboToNaira = (kobo: number) => kobo / 100
+export const nairaToKobo = (naira: number) => Math.round(naira * 100)
+export const formatKobo = (kobo: number, currency: string) => formatMoney(koboToNaira(kobo), currency)
+
 export function formatMoney(amount: string | number, currency: string): string {
   try {
     return new Intl.NumberFormat('en-NG', {

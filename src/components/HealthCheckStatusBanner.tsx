@@ -7,7 +7,7 @@ export default function HealthCheckStatusBanner() {
   if (!isUnreachable) return null
 
   const message = isOnline
-    ? "We're having trouble reaching our servers. Please try again shortly."
+    ? "We are having trouble reaching our servers. Please try again shortly."
     : "You may be offline. Please check your internet connection and try again."
 
   return (

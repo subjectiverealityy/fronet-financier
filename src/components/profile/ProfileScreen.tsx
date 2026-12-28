@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import SubPageLayout from '@/components/layout/SubPageLayout'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuthStore } from '@/store/authStore'
-import { signOut, getMyProfile, updateMyProfile } from '@/lib/api'
-import ChangePasswordModal from './ChangePasswordModal'
-import { trackProfileSaveStarted, trackProfileSaveSuccess, trackProfileViewed } from '@/lib/ga'
+// AUTH REMOVED: log out and change password are hidden; restore these imports with them.
+// import { signOut, getMyProfile, updateMyProfile } from '@/lib/api'
+// import ChangePasswordModal from './ChangePasswordModal'
+import { getMyProfile, updateMyProfile } from '@/lib/api'
+import { KYC_STATUS_LABELS, NO_KYC } from '@/lib/kyc'
 import type {
   ApiProfile,
+  BankAccountProfile,
   BusinessKycProfile,
   KycProfile,
   PersonalKycProfile,
@@ -29,8 +32,25 @@ const emptyBusinessKyc: BusinessKycProfile = {
   address: '',
 }
 
-// Name, phone and date of birth come from the backend profile. NIN, address and
-// business details have no backend field yet, so they stay local (reset on reload).
+const emptyBank: BankAccountProfile = {
+  bankName: '',
+  accountNumber: '',
+  accountName: '',
+}
+
+// PLACEHOLDER: common Nigerian banks. Replace with the list the backend's payment
+// provider supports (e.g. Paystack's bank list), which also gives each bank's code.
+const BANKS = [
+  'Access Bank', 'Citibank Nigeria', 'Ecobank Nigeria', 'Fidelity Bank', 'First Bank of Nigeria',
+  'First City Monument Bank (FCMB)', 'Globus Bank', 'Guaranty Trust Bank (GTBank)', 'Jaiz Bank',
+  'Keystone Bank', 'Kuda Microfinance Bank', 'Moniepoint Microfinance Bank', 'OPay', 'PalmPay',
+  'Parallex Bank', 'Polaris Bank', 'Providus Bank', 'Stanbic IBTC Bank', 'Standard Chartered Bank',
+  'Sterling Bank', 'SunTrust Bank', 'Titan Trust Bank', 'Union Bank of Nigeria',
+  'United Bank for Africa (UBA)', 'Unity Bank', 'Wema Bank', 'Zenith Bank',
+]
+
+// Name, phone and date of birth come from the backend profile. NIN, address,
+// business details and bank account have no backend field yet, so they stay local.
 function buildProfile(user: User | null, apiProfile?: ApiProfile): KycProfile {
   const local = user?.kycProfile
   return {
@@ -47,6 +67,10 @@ function buildProfile(user: User | null, apiProfile?: ApiProfile): KycProfile {
       ...emptyBusinessKyc,
       ...(local?.business ?? {}),
     },
+    bank: {
+      ...emptyBank,
+      ...(local?.bank ?? {}),
+    },
   }
 }
 
@@ -58,7 +82,6 @@ function splitFullName(fullName: string) {
 }
 
 export default function ProfileScreen() {
-  const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { user, updateUser } = useAuthStore()
 
@@ -74,16 +97,18 @@ export default function ProfileScreen() {
 
   const [personal, setPersonal] = useState<PersonalKycProfile>(profile.personal)
   const [business, setBusiness] = useState<BusinessKycProfile>(profile.business)
-  const kycStatus = user?.kycStatus ?? 'none'
-
-  useEffect(() => {
-    trackProfileViewed()
-  }, [])
+  const [bank, setBank] = useState<BankAccountProfile>(profile.bank ?? emptyBank)
+  // Only shown after a save attempt, so the field is not flagged while being typed.
+  const [showBankErrors, setShowBankErrors] = useState(false)
+  const accountNumberError =
+    bank.accountNumber && !/^\d{10}$/.test(bank.accountNumber) ? 'Account number must be 10 digits.' : ''
+  const kyc = user?.kyc ?? NO_KYC
 
   // Refill the form when the backend profile arrives or after a save.
   useEffect(() => {
     setPersonal(profile.personal)
     setBusiness(profile.business)
+    setBank(profile.bank ?? emptyBank)
   }, [profile])
 
   const saveMutation = useMutation({
@@ -94,11 +119,16 @@ export default function ProfileScreen() {
         name: `${updated.first_name} ${updated.last_name}`.trim(),
         firstName: updated.first_name,
         lastName: updated.last_name,
-        kycProfile: { personal, business },
-        kycStatus: user?.kycStatus === 'verified' ? 'verified' : 'pending',
-        kycRejectionReason: undefined,
+        kycProfile: { personal, business, bank },
+        // PLACEHOLDER: the backend has no KYC status yet. Saving sends each check for
+        // review (business only once something is filled in); verified ones stay verified.
+        kyc: {
+          personal: kyc.personal.status === 'verified' ? kyc.personal : { status: 'pending' },
+          business: kyc.business.status === 'verified' || !Object.values(business).some((v) => v.trim())
+            ? kyc.business
+            : { status: 'pending' },
+        },
       })
-      trackProfileSaveSuccess()
     },
   })
 
@@ -110,9 +140,14 @@ export default function ProfileScreen() {
     setBusiness({ ...business, [field]: value })
   }
 
+  const updateBank = (field: keyof BankAccountProfile, value: string) => {
+    setBank({ ...bank, [field]: value })
+  }
+
   const handleSave = () => {
     if (!user || saveMutation.isPending) return
-    trackProfileSaveStarted()
+    setShowBankErrors(true)
+    if (accountNumberError) return
     saveMutation.mutate({
       ...splitFullName(personal.fullName),
       phone_number: personal.phone.trim(),
@@ -120,58 +155,45 @@ export default function ProfileScreen() {
     })
   }
 
-  // Clearing the session makes ProtectedRoute redirect to /login.
-  const [signingOut, setSigningOut] = useState(false)
-  const [changingPassword, setChangingPassword] = useState(false)
-  const handleSignOut = async () => {
-    setSigningOut(true)
-    await signOut()
-  }
+  // AUTH REMOVED: log out and change password.
+  // // Clearing the session makes ProtectedRoute redirect to /login.
+  // const [signingOut, setSigningOut] = useState(false)
+  // const [changingPassword, setChangingPassword] = useState(false)
+  // const handleSignOut = async () => {
+  //   setSigningOut(true)
+  //   await signOut()
+  // }
 
   return (
-    <div className="min-h-dvh bg-surface-base flex flex-col max-w-md md:max-w-none mx-auto w-full">
-      <div className="bg-surface-1 border-b border-border px-4 md:px-6 py-4 safe-top flex items-center gap-3">
-        <button
-          onClick={() => navigate('/')}
-          className="w-8 h-8 flex items-center justify-center text-text-tertiary"
-        >
-          <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
-          </svg>
-        </button>
-        <div>
-          <p className="text-base font-medium text-text-primary">Profile</p>
-          <p className="text-xs text-text-tertiary">Personal and business verification</p>
-        </div>
-      </div>
-
-      <div className="flex-1 overflow-y-auto px-4 md:px-6 py-4 safe-bottom flex flex-col gap-4">
+    <SubPageLayout title="Profile" subtitle="Verification and account details">
         <div className="rounded-card border border-border bg-surface-1 p-4">
-          <p className="text-sm font-medium text-text-primary">
-            Personal KYC
-          </p>
-
+          <p className="card-title">Verification status</p>
           <p className="text-xs text-text-tertiary mt-1">
-            Status:{' '}
-            {kycStatus === 'none' && 'Not Submitted'}
-            {kycStatus === 'pending' && 'Pending'}
-            {kycStatus === 'verified' && 'Verified'}
-            {kycStatus === 'rejected' && 'Rejected'}
+            You can fund a deployment once both are verified.
           </p>
-
-          {kycStatus === 'rejected' && user?.kycRejectionReason && (
-            <p className="text-xs text-danger mt-2">
-              Reason: {user.kycRejectionReason}
-            </p>
-          )}
+          <div className="mt-3 grid gap-2 md:grid-cols-2">
+            {([['Personal KYC', kyc.personal], ['Business KYC', kyc.business]] as const).map(([label, check]) => (
+              <div key={label} className="inset-row px-3 py-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-sm text-text-primary">{label}</span>
+                  <span className={`text-xs ${check.status === 'verified' ? 'text-brand' : check.status === 'rejected' ? 'text-danger' : 'text-text-tertiary'}`}>
+                    {KYC_STATUS_LABELS[check.status]}
+                  </span>
+                </div>
+                {check.status === 'rejected' && check.rejectionReason && (
+                  <p className="text-xs text-danger mt-1.5">Reason: {check.rejectionReason}</p>
+                )}
+              </div>
+            ))}
+          </div>
         </div>
 
         <div className="rounded-card border border-border bg-surface-1 p-4">
-          <p className="text-xs uppercase tracking-[0.2em] text-text-tertiary mb-3">
+          <p className="card-title mb-3">
             Personal verification
           </p>
 
-          <div className="flex flex-col gap-3">
+          <div className="grid gap-3 md:grid-cols-2">
             <div>
               <label className="text-xs text-text-tertiary mb-1.5 block">Full name</label>
               <input
@@ -215,85 +237,121 @@ export default function ProfileScreen() {
             </div>
           </div>
 
-          {kycStatus === 'verified' ? ( // later, this should be read from what the backend set in the 'user' object e.g 'user?.kycProfile?.personalStatus'
-            <div className="mt-6 pt-6 border-t border-border">
-              <p className="text-xs uppercase tracking-[0.2em] text-text-tertiary mb-3">
-                Business verification
-              </p>
+          <div className="mt-6 pt-6 border-t border-border">
+            <p className="card-title mb-3">
+              Business verification
+            </p>
 
-              <div className="flex flex-col gap-3">
-                <div>
-                  <label className="text-xs text-text-tertiary mb-1.5 block">
-                    Business name
-                  </label>
-                  <input
-                    value={business.businessName}
-                    onChange={(e) => updateBusiness('businessName', e.target.value)}
-                    className="w-full bg-surface-2 border border-border-strong rounded-card px-4 py-3 text-sm text-text-primary"
-                  />
-                </div>
+            <div className="grid gap-3 md:grid-cols-2">
+              <div>
+                <label className="text-xs text-text-tertiary mb-1.5 block">
+                  Business name
+                </label>
+                <input
+                  value={business.businessName}
+                  onChange={(e) => updateBusiness('businessName', e.target.value)}
+                  className="w-full bg-surface-2 border border-border-strong rounded-card px-4 py-3 text-sm text-text-primary"
+                />
+              </div>
 
-                <div>
-                  <label className="text-xs text-text-tertiary mb-1.5 block">
-                    RC number
-                  </label>
-                  <input
-                    value={business.rcNumber}
-                    onChange={(e) => updateBusiness('rcNumber', e.target.value)}
-                    className="w-full bg-surface-2 border border-border-strong rounded-card px-4 py-3 text-sm text-text-primary"
-                  />
-                </div>
+              <div>
+                <label className="text-xs text-text-tertiary mb-1.5 block">
+                  RC number
+                </label>
+                <input
+                  value={business.rcNumber}
+                  onChange={(e) => updateBusiness('rcNumber', e.target.value)}
+                  className="w-full bg-surface-2 border border-border-strong rounded-card px-4 py-3 text-sm text-text-primary"
+                />
+              </div>
 
-                <div>
-                  <label className="text-xs text-text-tertiary mb-1.5 block">
-                    Nature of Business
-                  </label>
-                  <input
-                    value={business.businessType}
-                    onChange={(e) => updateBusiness('businessType', e.target.value)}
-                    className="w-full bg-surface-2 border border-border-strong rounded-card px-4 py-3 text-sm text-text-primary"
-                  />
-                </div>
+              <div>
+                <label className="text-xs text-text-tertiary mb-1.5 block">
+                  Nature of Business
+                </label>
+                <input
+                  value={business.businessType}
+                  onChange={(e) => updateBusiness('businessType', e.target.value)}
+                  className="w-full bg-surface-2 border border-border-strong rounded-card px-4 py-3 text-sm text-text-primary"
+                />
+              </div>
 
-                <div>
-                  <label className="text-xs text-text-tertiary mb-1.5 block">
-                    Contact person
-                  </label>
-                  <input
-                    value={business.contactPerson}
-                    onChange={(e) => updateBusiness('contactPerson', e.target.value)}
-                    className="w-full bg-surface-2 border border-border-strong rounded-card px-4 py-3 text-sm text-text-primary"
-                  />
-                </div>
+              <div>
+                <label className="text-xs text-text-tertiary mb-1.5 block">
+                  Contact person
+                </label>
+                <input
+                  value={business.contactPerson}
+                  onChange={(e) => updateBusiness('contactPerson', e.target.value)}
+                  className="w-full bg-surface-2 border border-border-strong rounded-card px-4 py-3 text-sm text-text-primary"
+                />
+              </div>
 
-                <div>
-                  <label className="text-xs text-text-tertiary mb-1.5 block">
-                    Business address
-                  </label>
-                  <input
-                    value={business.address}
-                    onChange={(e) => updateBusiness('address', e.target.value)}
-                    className="w-full bg-surface-2 border border-border-strong rounded-card px-4 py-3 text-sm text-text-primary"
-                  />
-                </div>
+              <div>
+                <label className="text-xs text-text-tertiary mb-1.5 block">
+                  Business address
+                </label>
+                <input
+                  value={business.address}
+                  onChange={(e) => updateBusiness('address', e.target.value)}
+                  className="w-full bg-surface-2 border border-border-strong rounded-card px-4 py-3 text-sm text-text-primary"
+                />
               </div>
             </div>
-          ) : (
-            <div className="mt-6 pt-6 border-t border-border">
-              <p className="text-sm font-medium text-text-secondary">
-                Business verification
-              </p>
+          </div>
+        </div>
 
-              <p className="text-xs text-text-tertiary mt-1">
-                Business KYC will be unlocked once your personal KYC has been verified.
-              </p>
+        <div className="rounded-card border border-border bg-surface-1 p-4">
+          <p className="card-title">Bank account</p>
+          <p className="text-xs text-text-tertiary mt-1 mb-3">
+            Your payouts are paid automatically into this account.
+          </p>
+
+          <div className="grid gap-3 md:grid-cols-2">
+            <div>
+              <label htmlFor="bank-name" className="text-xs text-text-tertiary mb-1.5 block">Bank</label>
+              <select
+                id="bank-name"
+                value={bank.bankName}
+                onChange={(e) => updateBank('bankName', e.target.value)}
+                className="w-full bg-surface-2 border border-border-strong rounded-card px-4 py-3 text-sm text-text-primary"
+              >
+                <option value="">Select your bank</option>
+                {BANKS.map((name) => <option key={name} value={name}>{name}</option>)}
+              </select>
             </div>
-          )}
+            <div>
+              <label htmlFor="account-number" className="text-xs text-text-tertiary mb-1.5 block">Account number</label>
+              <input
+                id="account-number"
+                inputMode="numeric"
+                autoComplete="off"
+                maxLength={10}
+                value={bank.accountNumber}
+                onChange={(e) => updateBank('accountNumber', e.target.value.replace(/\D/g, ''))}
+                aria-invalid={showBankErrors && !!accountNumberError}
+                aria-describedby={showBankErrors && accountNumberError ? 'account-number-error' : undefined}
+                className="w-full bg-surface-2 border border-border-strong rounded-card px-4 py-3 text-sm text-text-primary aria-[invalid=true]:border-danger"
+              />
+              {showBankErrors && accountNumberError && (
+                <p id="account-number-error" className="text-xs text-danger mt-1.5">{accountNumberError}</p>
+              )}
+            </div>
+            <div className="md:col-span-2">
+              <label htmlFor="account-name" className="text-xs text-text-tertiary mb-1.5 block">Account name</label>
+              <input
+                id="account-name"
+                value={bank.accountName}
+                onChange={(e) => updateBank('accountName', e.target.value)}
+                className="w-full bg-surface-2 border border-border-strong rounded-card px-4 py-3 text-sm text-text-primary"
+              />
+            </div>
+          </div>
         </div>
 
         {isError && (
           <p role="alert" className="text-sm text-danger">
-            We couldn't load your saved profile. Changes you save will still be sent.
+            We could not load your saved profile. Changes you save will still be sent.
           </p>
         )}
 
@@ -311,11 +369,12 @@ export default function ProfileScreen() {
           type="button"
           onClick={handleSave}
           disabled={isLoading || saveMutation.isPending}
-          className="w-full rounded-card bg-brand text-black py-3 text-sm font-medium disabled:opacity-50"
+          className="w-full md:w-auto md:self-end md:px-10 rounded-pill bg-brand text-black py-3 text-sm font-medium disabled:opacity-50"
         >
           {saveMutation.isPending ? 'Saving…' : 'Save changes'}
         </button>
 
+        {/* AUTH REMOVED: change password and log out.
         <div className="flex items-center justify-center gap-2 py-1 text-xs text-text-tertiary">
           <button type="button" onClick={() => setChangingPassword(true)}>
             Change password
@@ -330,10 +389,9 @@ export default function ProfileScreen() {
             {signingOut ? 'Logging out…' : 'Log out'}
           </button>
         </div>
+        */}
 
-      </div>
-
-      <ChangePasswordModal open={changingPassword} onClose={() => setChangingPassword(false)} />
-    </div>
+      {/* AUTH REMOVED: <ChangePasswordModal open={changingPassword} onClose={() => setChangingPassword(false)} /> */}
+    </SubPageLayout>
   )
 }
